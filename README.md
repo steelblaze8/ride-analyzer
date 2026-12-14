@@ -1,4 +1,4 @@
-# RideAnalyzer
+# Saddle Notes
 
 Upload a cycling ride file (`.fit` or `.gpx`) and get a short,
 coach-style written breakdown of the ride.
@@ -27,6 +27,10 @@ math.
    recap with no training jargon; a workout gets coaching and a "focus for
    next time". Groq is tried first; OpenRouter's free models are the
    fallback.
+4. **Show** (`templates/result.html`, `static/`): a route map
+   (OpenStreetMap/Leaflet), an elevation profile with stops marked, and a
+   downloadable 1080x1920 share image drawn in the browser, with the route's
+   start and end hidden by default.
 
 ## Setup
 
@@ -63,7 +67,9 @@ python -m pytest
 
 In production the app runs under gunicorn (see `Procfile`). Each visitor
 IP is limited to 10 analyses per hour, and a whole analysis is capped at
-about 90 seconds of model API time.
+about 90 seconds of model API time. The visitor IP is read from `X-Forwarded-For`
+through `TRUSTED_PROXY_HOPS` proxies (default `1`, for Render). Set it to `2`
+if Cloudflare's proxy sits in front of Render.
 
 ## Project layout
 
@@ -71,6 +77,8 @@ about 90 seconds of model API time.
 RideAnalyzer/
 ├── app.py                    # Flask web app
 ├── templates/                # index.html (upload form), result.html
+├── static/                   # result.js (map + elevation chart), share.js (share image)
+├── .github/workflows/        # tests.yml: pytest on every push / PR
 ├── src/
 │   ├── ride_parser.py        # FIT/GPX parsing + metric computation
 │   └── ride_analyzer.py      # LLM prompt + Groq/OpenRouter calls (also a CLI)

@@ -13,24 +13,44 @@ whatever metrics the data supports, rather than assuming power is always
 present.
 
 Dependencies:
-    pip install fitparse pandas
-    (GPX parsing uses only the standard library's xml.etree)
+    pip install fitparse pandas defusedxml
 """
 
-import xml.etree.ElementTree as ET
 from datetime import datetime
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+
+# defusedxml rejects entity-expansion ("billion laughs") and external-entity
+# tricks, which matters because GPX files come from anonymous uploads.
+import defusedxml.ElementTree as ET
 
 try:
     import fitparse
 except ImportError:
     fitparse = None
 
+SEMICIRCLES_TO_DEGREES = 180 / 2**31
+
 # ---------------------------------------------------------------------
 # FIT parsing
 # ---------------------------------------------------------------------
+
+def _first_present(row: dict, *keys):
+    """First value that isn't None. Unlike ``a or b``, a valid 0 (sea-level
+    altitude, standing still) is kept instead of falling through."""
+    for key in keys:
+        if row.get(key) is not None:
+            return row[key]
+    return None
+
+
+def _fit_degrees(value, units):
+    if value is None:
+        return None
+    return value * SEMICIRCLES_TO_DEGREES if units == "semicircles" else float(value)
+
 
 def parse_fit(path: str) -> list[dict]:
     """Parse a .fit file into a list of per-sample records."""
@@ -41,14 +61,17 @@ def parse_fit(path: str) -> list[dict]:
     records = []
     for msg in fit.get_messages("record"):
         row = {f.name: f.value for f in msg}
+        units = {f.name: f.units for f in msg}
         records.append({
             "timestamp": row.get("timestamp"),
             "power": row.get("power"),
             "heart_rate": row.get("heart_rate"),
             "cadence": row.get("cadence"),
-            "elevation": row.get("altitude") or row.get("enhanced_altitude"),
+            "elevation": _first_present(row, "enhanced_altitude", "altitude"),
             "distance": row.get("distance"),
-            "speed": row.get("speed") or row.get("enhanced_speed"),
+            "speed": _first_present(row, "enhanced_speed", "speed"),
+            "lat": _fit_degrees(row.get("position_lat"), units.get("position_lat")),
+            "lon": _fit_degrees(row.get("position_long"), units.get("position_long")),
         })
     return records
 
@@ -61,11 +84,38 @@ def _localname(tag: str) -> str:
     return tag.split("}")[-1] if "}" in tag else tag
 
 
+def _to_float(text):
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _to_int(text):
+    """Integer sensor value; tolerates decimals like "142.0"."""
+    value = _to_float(text)
+    return None if value is None else int(round(value))
+
+
+def _parse_time(text):
+    """ISO 8601 timestamp, or None. Handles a trailing Z and any number of
+    fractional-second digits (Python 3.10's fromisoformat does not)."""
+    if not text:
+        return None
+    text = text.strip()
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        parsed = pd.to_datetime(text, utc=True, errors="coerce")
+        return None if pd.isna(parsed) else parsed.to_pydatetime()
+
+
 def parse_gpx(path: str) -> list[dict]:
     """
     Parse a .gpx file into the same record shape as parse_fit().
     Power/HR/cadence are pulled from vendor extensions if present;
-    they'll be None if the file doesn't include them.
+    they'll be None if the file doesn't include them. Malformed values
+    become None instead of failing the whole file.
     """
     tree = ET.parse(path)
     root = tree.getroot()
@@ -75,26 +125,24 @@ def parse_gpx(path: str) -> list[dict]:
         if _localname(trkpt.tag) != "trkpt":
             continue
 
-        lat = trkpt.get("lat")
-        lon = trkpt.get("lon")
         ele = hr = cad = power = timestamp = None
 
         for child in trkpt:
             name = _localname(child.tag)
             if name == "ele":
-                ele = float(child.text)
+                ele = _to_float(child.text)
             elif name == "time":
-                timestamp = datetime.fromisoformat(child.text.replace("Z", "+00:00"))
+                timestamp = _parse_time(child.text)
             elif name == "extensions":
                 # Extensions are nested; search recursively by localname
                 for ext in child.iter():
                     ext_name = _localname(ext.tag).lower()
-                    if ext_name in ("hr", "heartrate") and ext.text:
-                        hr = int(ext.text)
-                    elif ext_name in ("cad", "cadence") and ext.text:
-                        cad = int(ext.text)
-                    elif ext_name == "power" and ext.text:
-                        power = int(ext.text)
+                    if ext_name in ("hr", "heartrate"):
+                        hr = _to_int(ext.text) if ext.text else hr
+                    elif ext_name in ("cad", "cadence"):
+                        cad = _to_int(ext.text) if ext.text else cad
+                    elif ext_name == "power":
+                        power = _to_int(ext.text) if ext.text else power
 
         records.append({
             "timestamp": timestamp,
@@ -105,8 +153,8 @@ def parse_gpx(path: str) -> list[dict]:
             "distance": None,   # GPX doesn't give cumulative distance directly;
                                  # computed from lat/lon if needed later
             "speed": None,
-            "lat": float(lat) if lat else None,
-            "lon": float(lon) if lon else None,
+            "lat": _to_float(trkpt.get("lat")),
+            "lon": _to_float(trkpt.get("lon")),
         })
 
     return records
@@ -266,7 +314,7 @@ def _span_stats(rdf, time_deltas, moving, cum_dist, elev, i0, i1) -> dict:
     return out
 
 
-def _find_stops(times, time_deltas, moving, cum_dist, elev) -> list[dict]:
+def _find_stops(times, time_deltas, moving, cum_dist, elev, coords=None) -> list[dict]:
     """Every stop of STOP_MIN_REPORT_S or longer, in order. Each has private
     ``_begin``/``_end`` row indices (last moving row before, last stopped row)."""
     start = times.iloc[0]
@@ -302,6 +350,8 @@ def _find_stops(times, time_deltas, moving, cum_dist, elev) -> list[dict]:
         if elev is not None:
             stop["elevation_m"] = round(elev.iloc[begin])
             stop["at_high_point"] = bool(high_point is not None and elev.iloc[begin] >= high_point)
+        if coords is not None and not np.isnan(coords[0][begin]):
+            stop["lat"], stop["lon"] = round(coords[0][begin], 5), round(coords[1][begin], 5)
         stops.append(stop)
 
     run_start = None
@@ -487,26 +537,86 @@ def _build_segments(df, time_deltas, n_segments=4):
     return segments
 
 
-def compute_metrics(records: list[dict], ftp: int | None = None) -> dict:
-    """Turns raw per-sample records into the summary metrics used by the
-    AI coach prompt. Any metric whose required data isn't present in
-    the file is simply omitted (set to None) rather than guessed."""
+def _prepare(records: list[dict]):
+    """Shared set-up for compute_metrics and build_track: sorted, timestamped
+    rows plus per-sample time deltas, speed, moving mask, distance, elevation
+    and coordinates (each None when the file can't provide it)."""
     df = pd.DataFrame(records)
-    if df.empty or df["timestamp"].isna().all():
+    if df.empty or "timestamp" not in df or df["timestamp"].isna().all():
         raise ValueError("No usable timestamped records found in this file.")
 
     df = df.dropna(subset=["timestamp"]).sort_values("timestamp")
     df = df.set_index("timestamp")
     rdf = df.reset_index()  # positional rows, with a timestamp column
-    times = rdf["timestamp"]
+    time_deltas = df.index.to_series().diff().dt.total_seconds().fillna(0).reset_index(drop=True)
+    gps_steps = _gps_step_distances(rdf)
+    speed = _derive_speed_series(rdf, time_deltas, gps_steps)
+    elev = None
+    if "elevation" in rdf and rdf["elevation"].notna().any():
+        elev = rdf["elevation"].astype(float).ffill().bfill()
+    coords = None
+    if {"lat", "lon"}.issubset(rdf.columns) and rdf["lat"].notna().any():
+        coords = (rdf["lat"].astype(float).values, rdf["lon"].astype(float).values)
+    return SimpleNamespace(
+        df=df, rdf=rdf, times=rdf["timestamp"], time_deltas=time_deltas,
+        gps_steps=gps_steps, speed=speed, moving=_moving_mask(speed, time_deltas),
+        cum_dist=_cumulative_distance_m(rdf, time_deltas, speed, gps_steps),
+        elev=elev, coords=coords,
+    )
+
+
+def build_track(records: list[dict], max_points: int = 600) -> dict | None:
+    """Downsampled route and elevation profile for the map, chart and share
+    image. Each row is [x, elevation_m, lat, lon], where x is km from the
+    start (or elapsed minutes if distance can't be derived). Returns None
+    when there's nothing to draw."""
+    ride = _prepare(records)
+    if ride.coords is None and ride.elev is None:
+        return None
+
+    n = len(ride.rdf)
+    idx = np.unique(np.linspace(0, n - 1, min(n, max_points)).round().astype(int))
+    if ride.cum_dist is not None:
+        x = (ride.cum_dist - ride.cum_dist.iloc[0]) / 1000
+        x_unit = "km"
+    else:
+        x = (ride.times - ride.times.iloc[0]).dt.total_seconds() / 60
+        x_unit = "min"
+
+    def num(value, digits):
+        return None if value is None or np.isnan(value) else round(float(value), digits)
+
+    rows = []
+    for i in idx:
+        rows.append([
+            num(x.iloc[i], 3),
+            num(ride.elev.iloc[i], 1) if ride.elev is not None else None,
+            num(ride.coords[0][i], 5) if ride.coords is not None else None,
+            num(ride.coords[1][i], 5) if ride.coords is not None else None,
+        ])
+    start = ride.times.iloc[0]
+    if start.tzinfo is None:  # FIT timestamps are naive UTC
+        start = start.tz_localize("UTC")
+    return {
+        "x_unit": x_unit,
+        "rows": rows,
+        "has_route": ride.coords is not None,
+        "has_elevation": ride.elev is not None,
+        "start_time": start.isoformat(),
+    }
+
+
+def compute_metrics(records: list[dict], ftp: int | None = None) -> dict:
+    """Turns raw per-sample records into the summary metrics used by the
+    AI coach prompt. Any metric whose required data isn't present in
+    the file is simply omitted (set to None) rather than guessed."""
+    ride = _prepare(records)
+    df, rdf, times, time_deltas = ride.df, ride.rdf, ride.times, ride.time_deltas
+    speed_series, moving = ride.speed, ride.moving
 
     elapsed_min = round((df.index[-1] - df.index[0]).total_seconds() / 60, 1)
-    time_deltas = df.index.to_series().diff().dt.total_seconds().fillna(0).reset_index(drop=True)
 
     # --- Moving vs. elapsed time ---
-    gps_steps = _gps_step_distances(rdf)
-    speed_series = _derive_speed_series(rdf, time_deltas, gps_steps)
-    moving = _moving_mask(speed_series, time_deltas)
     moving_s = time_deltas[moving].sum()
     moving_min = round(moving_s / 60, 1) if speed_series is not None else None
 
@@ -534,7 +644,7 @@ def compute_metrics(records: list[dict], ftp: int | None = None) -> dict:
     effective_duration_min = moving_min if moving_min is not None else elapsed_min
 
     # --- Distance and speed ---
-    cum_dist = _cumulative_distance_m(rdf, time_deltas, speed_series, gps_steps)
+    cum_dist = ride.cum_dist
     if cum_dist is not None:
         dist_m = cum_dist.iloc[-1] - cum_dist.iloc[0]
         metrics["distance_km"] = round(dist_m / 1000, 1)
@@ -542,15 +652,14 @@ def compute_metrics(records: list[dict], ftp: int | None = None) -> dict:
             metrics["avg_speed_kmh"] = round(dist_m / moving_s * 3.6, 1)
 
     # --- Elevation ---
-    elev = None
-    if "elevation" in rdf and rdf["elevation"].notna().any():
-        elev = rdf["elevation"].astype(float).ffill().bfill()
+    elev = ride.elev
+    if elev is not None:
         metrics["elevation_gain_m"] = round(_elevation_gain(elev), 0)
     else:
         metrics["warnings"].append("No elevation data found.")
 
     # --- Stops and the main climb (the "shape" of the ride) ---
-    stops = _find_stops(times, time_deltas, moving, cum_dist, elev)
+    stops = _find_stops(times, time_deltas, moving, cum_dist, elev, ride.coords)
     if stops:
         longest = sorted(stops, key=lambda s: s["duration_min"], reverse=True)[:5]
         metrics["stops"] = [_public(s) for s in sorted(longest, key=lambda s: s["elapsed_min"])]

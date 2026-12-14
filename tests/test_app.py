@@ -85,3 +85,48 @@ def test_rider_choice_is_passed_through(client):
 def test_unknown_ride_type_falls_back_to_auto(client):
     post_ride(client, ride_type="<script>")
     assert client.analyze_calls == ["auto"]
+
+
+def test_index_has_loading_indicator(client):
+    html = client.get("/").get_data(as_text=True)
+    assert 'id="loading"' in html and "Analyzing your ride" in html
+
+
+def test_result_page_has_map_profile_and_share_data(client):
+    import json
+    import re
+    html = post_ride(client, ride_type="auto").get_data(as_text=True)
+    assert 'id="map"' in html and 'id="profile"' in html and 'id="share-canvas"' in html
+    assert 'integrity="sha256-' in html  # Leaflet pinned with SRI
+    blob = re.search(r'<script type="application/json" id="ride-data">(.*?)</script>', html, re.S).group(1)
+    data = json.loads(blob)
+    assert data["track"]["has_route"] and data["track"]["x_unit"] == "km"
+    assert data["summary"] == "Lovely coffee ride."
+    [stop] = [s for s in data["stops"] if s["position"] == "mid-ride"]
+    assert stop["at_high_point"] and stop["lat"] is not None
+
+
+def test_static_scripts_are_served(client):
+    for name in ("result.js", "share.js"):
+        assert client.get(f"/static/{name}").status_code == 200
+
+
+def test_rate_limit_is_per_visitor_behind_proxy(client):
+    """Behind Render's proxy every request arrives from the proxy's address;
+    the limit must follow X-Forwarded-For, or one visitor blocks everyone."""
+    app_module.limiter.enabled = True
+    app_module.limiter.reset()
+    proxy = {"REMOTE_ADDR": "10.0.0.1"}
+
+    def post_from(ip):
+        return client.post("/analyze", data={}, environ_base=proxy,
+                           headers={"X-Forwarded-For": ip}).status_code
+
+    try:
+        assert [post_from("203.0.113.5") for _ in range(10)] == [200] * 10
+        assert post_from("203.0.113.5") == 429          # same visitor: limited
+        assert post_from("198.51.100.7") == 200         # someone else: unaffected
+        # A spoofed left-hand entry doesn't help: the proxy-appended one counts.
+        assert post_from("1.2.3.4, 203.0.113.5") == 429
+    finally:
+        app_module.limiter.reset()

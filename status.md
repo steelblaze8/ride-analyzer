@@ -1,4 +1,4 @@
-# Project Status
+# Saddle Notes: project status
 
 _Updated 2026-12-14_
 
@@ -16,20 +16,28 @@ _Updated 2026-12-14_
   stops, legs and main climb give the model the ride's shape; averages use
   moving time only; HR drift is withheld when a long stop or climb-then-descent
   makes it misleading.
-- **Tests**: `python -m pytest` (metrics, ride shape, prompts, app, LLM-call
-  timeouts/fallback).
+- **Result page**: route map (OpenStreetMap via Leaflet) with start, finish and
+  stops; elevation profile with stops marked, hover/keyboard readout synced to a
+  marker on the map; loading indicator while the analysis runs.
+- **Share image**: 1080x1920 story card drawn in the browser (route, elevation,
+  stats, summary); first/last 300 m of the route hidden by default.
+- **Parsing**: GPX via `defusedxml`; malformed values (decimal HR, empty
+  `<ele>`, odd timestamps) become None instead of failing the file; FIT
+  coordinates converted from semicircles; FIT altitude 0 kept.
+- **Tests**: `python -m pytest` (metrics, ride shape, parsers, prompts, app,
+  LLM-call timeouts/fallback); GitHub Actions runs them on Python 3.10 and 3.13.
 
 ## Known issues
-- GPX parser: uses `xml.etree` on untrusted uploads (prefer `defusedxml`);
-  crashes on decimal extension values like `"142.0"` and on empty `<ele>`.
-- FIT parser: `altitude or enhanced_altitude` treats a valid `0` as missing.
+- Elevation gain overcounts on very noisy GPS altitude (several metres of
+  jitter per sample beats the 2 m threshold); consider smoothing first.
+- OpenStreetMap's public tiles are fine for light use only (see the OSM tile
+  usage policy); switch to a tile provider if traffic grows.
 - Segment boundaries are inclusive on both ends (a boundary sample counts twice).
 - Root `ride_analyzer.py` is an outdated duplicate of `src/ride_analyzer.py`
   (it has no timeouts). Use `python -m src.ride_analyzer`.
 
 ## Next steps
-1. Harden the GPX/FIT parsers (items above) and add tests with small real
-   sample files.
+1. Add tests with small real sample files from a few devices.
 2. Remove the root `ride_analyzer.py` duplicate.
 3. Switch `print` to `logging`.
 4. Pin dependency versions.
