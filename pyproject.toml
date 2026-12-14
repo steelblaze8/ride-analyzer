@@ -1,0 +1,23 @@
+# Minimal project metadata
+[project]
+name = "ride-analyzer"
+version = "0.1.0"
+description = "Upload a cycling ride file (.fit/.gpx) and get computed metrics plus an AI coach-style summary."
+authors = [{name = "Jethro", email = "jethro@example.com"}]
+readme = "README.md"
+requires-python = ">=3.10"  # uses `X | None` type hints
+dependencies = [
+    "requests >=2.28",
+    "python-dotenv >=1.0",
+    "flask >=2.2",
+    "flask-limiter >=1.4",
+    "fitparse >=1.0",
+    "pandas >=2.0",
+    "gunicorn >=21.2",  # production server used by Procfile
+]
+
+[project.optional-dependencies]
+dev = ["pytest >=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
