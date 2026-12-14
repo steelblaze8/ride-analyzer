@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Ride Analyzer</title>
+  <title>Saddle Notes</title>
   <style>
     body {
       font-family: -apple-system, Segoe UI, Roboto, sans-serif;
@@ -42,6 +42,25 @@
       width: 100%;
     }
     button:hover { background: #b93838; }
+    button:disabled { background: #b98a8a; cursor: progress; }
+    .loading {
+      display: none;
+      align-items: center;
+      gap: 12px;
+      margin-top: 18px;
+      color: #555;
+      font-size: 0.9rem;
+    }
+    .loading.active { display: flex; }
+    .spinner {
+      width: 20px; height: 20px; flex: none;
+      border: 3px solid #f0d4d4;
+      border-top-color: #d64545;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
     .error {
       background: #fdecea;
       color: #a4292b;
@@ -53,15 +72,15 @@
   </style>
 </head>
 <body>
-  <h1>🚴 Ride Analyzer</h1>
-  <p class="subtitle">Upload a ride, get a coach-style breakdown.</p>
+  <h1>🚴 Saddle Notes</h1>
+  <p class="subtitle">Upload a ride, get a short note on how it went: a recap for a coffee ride, coaching for a workout.</p>
 
   {% if error %}
     <div class="error">{{ error }}</div>
   {% endif %}
 
   <div class="card">
-    <form action="/analyze" method="post" enctype="multipart/form-data">
+    <form id="ride-form" action="/analyze" method="post" enctype="multipart/form-data">
       <label for="ride_file">Ride file (.fit or .gpx)</label>
       <input type="file" id="ride_file" name="ride_file" accept=".fit,.gpx" required>
 
@@ -77,8 +96,40 @@
       <input type="number" id="ftp" name="ftp" placeholder="e.g. 250">
       <small>Only needed for power-based metrics (NP, IF, TSS). GPX files without a power meter won't use this.</small>
 
-      <button type="submit">Analyze ride</button>
+      <button type="submit" id="submit-btn">Analyze ride</button>
+      <div class="loading" id="loading" role="status" aria-live="polite">
+        <div class="spinner" aria-hidden="true"></div>
+        <div>
+          <strong>Analyzing your ride…</strong><br>
+          <span id="loading-detail">Crunching the numbers, then writing your summary. This usually takes 5–20 seconds.</span>
+        </div>
+      </div>
     </form>
   </div>
+  <script>
+    (function () {
+      var form = document.getElementById("ride-form");
+      var button = document.getElementById("submit-btn");
+      var loading = document.getElementById("loading");
+      var detail = document.getElementById("loading-detail");
+      var slowTimer;
+      form.addEventListener("submit", function () {
+        button.disabled = true;
+        button.textContent = "Analyzing…";
+        loading.classList.add("active");
+        slowTimer = setTimeout(function () {
+          detail.textContent = "Still working: the AI service is busy, so this can take up to a minute.";
+        }, 20000);
+      });
+      // Coming back with the Back button can restore this page from cache
+      // with the button still disabled; reset it.
+      window.addEventListener("pageshow", function () {
+        clearTimeout(slowTimer);
+        button.disabled = false;
+        button.textContent = "Analyze ride";
+        loading.classList.remove("active");
+      });
+    })();
+  </script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 # Minimal project metadata
 [project]
-name = "ride-analyzer"
+name = "saddle-notes"
 version = "0.1.0"
 description = "Upload a cycling ride file (.fit/.gpx) and get computed metrics plus an AI coach-style summary."
 authors = [{name = "Jethro", email = "jethro@example.com"}]
@@ -13,6 +13,7 @@ dependencies = [
     "flask-limiter >=1.4",
     "fitparse >=1.0",
     "pandas >=2.0",
+    "defusedxml >=0.7",
     "gunicorn >=21.2",  # production server used by Procfile
 ]
 
