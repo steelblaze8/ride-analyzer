@@ -339,7 +339,7 @@ if __name__ == "__main__":
 
     # Real-file mode: python ride_analyzer.py path/to/ride.fit [ftp]
     if len(sys.argv) >= 2:
-        from ride_parser import load_ride, compute_metrics
+        from src.ride_parser import load_ride, compute_metrics
 
         file_path = sys.argv[1]
         ftp = int(sys.argv[2]) if len(sys.argv) >= 3 else None

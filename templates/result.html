@@ -43,6 +43,9 @@
     table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.9rem; }
     td { padding: 5px 0; border-bottom: 1px solid #f0f0f0; }
     td.value { text-align: right; font-weight: 600; }
+    p.ride-type { color: #555; font-size: 0.85rem; margin: 4px 0 0; }
+    p.ride-type span { color: #888; }
+    h2 { font-size: 0.95rem; margin: 14px 0 4px; }
     a.back { display: inline-block; margin-top: 24px; color: #666; text-decoration: none; font-size: 0.9rem; }
     a.back:hover { text-decoration: underline; }
   </style>
@@ -50,6 +53,12 @@
 <body>
   <h1>Ride analysis</h1>
   <p class="filename">{{ filename }}</p>
+  <p class="ride-type">
+    Ride type: <strong>{{ ride_type_label }}</strong>
+    {% if ride_type_source == "auto" %}
+      <span>(auto-detected{% if metrics.ride_character and metrics.ride_character.reasons %}: {{ metrics.ride_character.reasons | join("; ") }}{% endif %})</span>
+    {% endif %}
+  </p>
 
   {% if warnings %}
     <div class="warnings">
@@ -64,11 +73,50 @@
 
   <div class="summary-card">{{ summary }}</div>
 
+  {% if metrics.legs or metrics.stops or metrics.main_climb %}
+  <details>
+    <summary>Ride shape</summary>
+    {% if metrics.main_climb %}
+      {% set c = metrics.main_climb %}
+      <h2>Main climb</h2>
+      <p>+{{ c.gain_m }} m{% if c.length_km %} over {{ c.length_km }} km ({{ c.avg_gradient_pct }}%){% endif %},
+         {{ c.moving_time_min }} min moving{% if c.avg_hr %}, avg HR {{ c.avg_hr }}{% endif %}</p>
+    {% endif %}
+    {% if metrics.legs %}
+      <h2>Legs</h2>
+      <table>
+        {% for leg in metrics.legs %}
+        <tr>
+          <td>Leg {{ leg.leg }} (min {{ leg.elapsed_range_min[0] }}–{{ leg.elapsed_range_min[1] }})</td>
+          <td class="value">{{ leg.distance_km }} km, +{{ leg.elevation_gain_m }} / −{{ leg.elevation_loss_m }} m</td>
+        </tr>
+        {% if leg.stop_after %}
+        <tr>
+          <td>Stop{% if leg.stop_after.at_high_point %} at the top{% endif %}</td>
+          <td class="value">{{ leg.stop_after.duration_min }} min</td>
+        </tr>
+        {% endif %}
+        {% endfor %}
+      </table>
+    {% elif metrics.stops %}
+      <h2>Stops</h2>
+      <table>
+        {% for stop in metrics.stops %}
+        <tr>
+          <td>Minute {{ stop.elapsed_min }} ({{ stop.position }}{% if stop.at_high_point %}, at the top{% endif %})</td>
+          <td class="value">{{ stop.duration_min }} min</td>
+        </tr>
+        {% endfor %}
+      </table>
+    {% endif %}
+  </details>
+  {% endif %}
+
   <details>
     <summary>Raw metrics</summary>
     <table>
       {% for key, value in metrics.items() %}
-        {% if key != "segments" %}
+        {% if value is not none and value is not mapping and (value is string or value is not iterable) %}
         <tr>
           <td>{{ key }}</td>
           <td class="value">{{ value }}</td>

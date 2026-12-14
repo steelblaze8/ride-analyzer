@@ -1,7 +1,8 @@
+# requirements file for development
+requests
+python-dotenv
 flask
 flask-limiter
 fitparse
 pandas
-requests
 gunicorn
-python-dotenv

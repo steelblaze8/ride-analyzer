@@ -21,7 +21,7 @@
       padding: 28px;
     }
     label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 0.9rem; }
-    input[type="file"], input[type="number"] {
+    input[type="file"], input[type="number"], select {
       width: 100%;
       padding: 10px;
       border: 1px solid #ccc;
@@ -64,6 +64,14 @@
     <form action="/analyze" method="post" enctype="multipart/form-data">
       <label for="ride_file">Ride file (.fit or .gpx)</label>
       <input type="file" id="ride_file" name="ride_file" accept=".fit,.gpx" required>
+
+      <label for="ride_type">What kind of ride was it?</label>
+      <select id="ride_type" name="ride_type">
+        {% for key, label in ride_types.items() %}
+          <option value="{{ key }}" {% if key == selected_ride_type %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <small>Sets the tone: a coffee ride gets a ride recap, a workout gets coaching. Auto-detect guesses from stops and intensity.</small>
 
       <label for="ftp">Your FTP (watts) — optional</label>
       <input type="number" id="ftp" name="ftp" placeholder="e.g. 250">
